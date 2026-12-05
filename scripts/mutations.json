@@ -5265,6 +5265,15 @@
       "replace": "*readiness*|*payments*|*ledger*|*webhooks*) PRIORITY=5 ;;",
       "guarded_by": "test/lei_service/payment_monitoring_wiring_test.exs",
       "app": "apps/lei_service"
+    },
+    {
+      "id": "yaml-elixir-alias-bomb-floor",
+      "bug": "The library accepted any yaml_elixir 2.x through yarn_parser, so a Hex consumer could resolve 2.12.2, where a few hundred bytes of nested aliases in an analysed repository's berry yarn.lock expand without bound (EEF-CVE-2026-140436).",
+      "file": "apps/lowendinsight/mix.exs",
+      "find": "{:yaml_elixir, \"~> 2.13\"},",
+      "replace": "{:yaml_elixir, \"~> 2.5\"},",
+      "guarded_by": "test/npm/yarnlock_test.exs",
+      "app": "apps/lowendinsight"
     }
   ]
 }

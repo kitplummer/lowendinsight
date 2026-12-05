@@ -56,6 +56,12 @@ defmodule GithubModule.MixProject do
       {:excoveralls, "~> 0.18", only: :test},
       {:mox, "~> 1.1", only: :test},
       {:yarn_parser, "~> 0.4"},
+      # yarn_parser parses a yarn 2+ lockfile, which is untrusted input from
+      # the analysed repository, with yaml_elixir and accepts any 2.x. Before
+      # 2.13.0 a few hundred bytes of nested aliases expand without bound
+      # (EEF-CVE-2026-140436). A project using this library from Hex resolves
+      # its own lock, so the floor has to be declared here, not only locked.
+      {:yaml_elixir, "~> 2.13"},
       {:sweet_xml, "~> 0.7.1"},
       # No database, web server or JWT here: those belong to the hosted
       # service, which depends on this library (ADR-003).
