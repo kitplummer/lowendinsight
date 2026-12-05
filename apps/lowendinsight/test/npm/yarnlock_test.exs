@@ -113,4 +113,74 @@ defmodule YarnlockTest do
     assert {:ok, {deps, 2}} = Npm.Yarnlockfile.parse!(content)
     assert Enum.sort(deps) == [{"@babel/core", "7.24.0"}, {"lodash", "4.17.21"}]
   end
+
+  # The bomb test below proves the locked yaml_elixir is bounded. This proves
+  # that a project depending on the library from Hex cannot resolve an
+  # unbounded one: yarn_parser alone accepts any yaml_elixir 2.x.
+  test "the library requires a yaml_elixir that bounds alias expansion" do
+    requirement =
+      Enum.find_value(Mix.Project.config()[:deps], fn
+        {:yaml_elixir, req} when is_binary(req) -> req
+        {:yaml_elixir, req, _opts} when is_binary(req) -> req
+        _ -> nil
+      end)
+
+    assert requirement, "mix.exs does not declare yaml_elixir"
+    refute Version.match?("2.12.2", requirement)
+    assert Version.match?("2.13.0", requirement)
+  end
+
+  # yarn.lock comes from the repository being analysed, so it is untrusted.
+  # A berry lockfile is YAML, and nine levels of ten aliases each expand
+  # about 1 KB of input into 10^9 nodes (GHSA-598v-rvxm-fcp8). The parse runs
+  # under a heap cap: an unbounded expansion gets the process killed and
+  # sends nothing, so the test fails rather than taking the suite's memory.
+  #
+  # The sequences must be block style. yamerl does not resolve `*a` inside a
+  # flow sequence (`[*a, *a]`): it reads it as the string "a", nothing
+  # expands, and a bomb written that way passes even on yaml_elixir 2.12.2.
+  test "an alias-bomb berry lockfile fails to parse instead of exhausting memory" do
+    level = fn name, item ->
+      "#{name}: &#{name}\n" <> Enum.map_join(1..10, "\n", fn _ -> "  - #{item}" end)
+    end
+
+    bomb =
+      [
+        level.("a", ~s("x"))
+        | for(
+            {name, prev} <- Enum.zip(~w(b c d e f g h i), ~w(a b c d e f g h)),
+            do: level.(name, "*" <> prev)
+          )
+      ]
+      |> Enum.join("\n")
+
+    parent = self()
+
+    {_pid, monitor} =
+      spawn_monitor(fn ->
+        # 32M words: 256 MB on a 64-bit VM.
+        Process.flag(:max_heap_size, %{size: 32_000_000, kill: true, error_logger: false})
+
+        result =
+          try do
+            {:parsed, Npm.Yarnlockfile.parse!(bomb)}
+          rescue
+            e in ArgumentError -> {:raised, e.message}
+          end
+
+        send(parent, {:bomb_result, result})
+      end)
+
+    receive do
+      {:bomb_result, result} ->
+        assert {:raised, message} = result
+        assert message =~ "cannot parse yarn.lock"
+        assert message =~ "nodes"
+
+      {:DOWN, ^monitor, :process, _, reason} ->
+        flunk("parsing the alias bomb died (#{inspect(reason)}): alias expansion is unbounded")
+    after
+      60_000 -> flunk("parsing the alias bomb did not finish in 60 s")
+    end
+  end
 end
